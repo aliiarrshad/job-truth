@@ -18,12 +18,14 @@ from jobtruth.detectors.claims import ClaimsQualityDetector
 from jobtruth.detectors.financial import FinancialScamDetector
 from jobtruth.detectors.identity import IdentityDetector
 from jobtruth.schemas import (
+    ConfidenceLevel,
     DomainIntel,
     EvidenceItem,
     ExtractedJobDetails,
     FindingType,
     InvestigationRequest,
     InvestigationResponse,
+    Severity,
 )
 from jobtruth.scoring.engine import (
     build_missing_info,
@@ -93,13 +95,15 @@ class InvestigationService:
         extracted_emails = fetched.extracted_emails if fetched else []
         external_links = fetched.external_links if fetched else []
 
+        platform = request.platform or (fetched.platform if fetched else None) or ""
+
         posting = NormalizedPosting(
             title=title,
             company_name=company_name,
             description=description,
             salary_text=salary_text,
             location=location,
-            platform=request.platform or "",
+            platform=platform,
             job_url=request.job_url or "",
             company_url=company_url,
             recruiter_email=recruiter_email,
@@ -112,15 +116,15 @@ class InvestigationService:
         for detector in self.detectors:
             detector_items.extend(detector.analyze(posting))
 
-        # Collect distinct domains to verify (company_url, job_url, non-free recruiter email)
-        company_domain = extract_domain_from_url(company_url)
+        # Collect distinct domains to verify (job_domain FIRST, then company_domain, recruiter_domain)
         job_domain = extract_domain_from_url(request.job_url)
+        company_domain = extract_domain_from_url(company_url)
         recruiter_domain = extract_domain_from_email(recruiter_email)
         if not recruiter_domain and extracted_emails:
             recruiter_domain = extract_domain_from_email(extracted_emails[0])
 
         domains_to_verify: list[str] = []
-        for dom in (company_domain, job_domain):
+        for dom in (job_domain, company_domain):
             if dom and dom not in domains_to_verify:
                 domains_to_verify.append(dom)
 
@@ -137,7 +141,95 @@ class InvestigationService:
                 domain_intel_list.append(intel)
 
         infra_items = domain_intel_to_evidence(domain_intel_list)
-        all_items = [*detector_items, *infra_items]
+
+        # Emit link-specific security and audit facts
+        link_items: list[EvidenceItem] = []
+        if request.job_url:
+            is_https = request.job_url.lower().startswith("https://")
+            if is_https:
+                link_items.append(
+                    EvidenceItem(
+                        category="LINK_SECURITY",
+                        finding_type=FindingType.VERIFIED_FACT,
+                        title="Target posting URL uses secure HTTPS encryption",
+                        why_it_matters="HTTPS encrypts network traffic between the applicant and the host site.",
+                        evidence=request.job_url[:120],
+                        source="URLSecurityCheck",
+                        weight=0.0,
+                    )
+                )
+            else:
+                link_items.append(
+                    EvidenceItem(
+                        category="LINK_SECURITY",
+                        finding_type=FindingType.SUSPICIOUS_INDICATOR,
+                        severity=Severity.LOW,
+                        confidence=ConfidenceLevel.MEDIUM,
+                        title="Target posting URL uses unencrypted HTTP protocol",
+                        why_it_matters="Legitimate career sites standardly enforce HTTPS to protect user privacy.",
+                        evidence=request.job_url[:120],
+                        source="URLSecurityCheck",
+                        weight=5.0,
+                    )
+                )
+
+            if fetched and fetched.final_url and fetched.final_url != request.job_url:
+                link_items.append(
+                    EvidenceItem(
+                        category="LINK_REDIRECT",
+                        finding_type=FindingType.VERIFIED_FACT,
+                        title=f"Link followed redirect to destination: {extract_domain_from_url(fetched.final_url) or fetched.final_url}",
+                        why_it_matters="Tracking redirect chains ensures applicant data is submitted to the intended destination.",
+                        evidence=f"{request.job_url[:80]} -> {fetched.final_url[:80]}",
+                        source="URLRedirectCheck",
+                        weight=0.0,
+                    )
+                )
+
+            if fetched and fetched.platform:
+                link_items.append(
+                    EvidenceItem(
+                        category="PLATFORM_VERIFICATION",
+                        finding_type=FindingType.VERIFIED_FACT,
+                        title=f"Recognized recruitment platform: {fetched.platform}",
+                        why_it_matters=f"The posting URL is hosted on {fetched.platform}, an established recruitment or applicant tracking system.",
+                        evidence=request.job_url[:100],
+                        source="PlatformVerifier",
+                        weight=0.0,
+                    )
+                )
+
+            if fetched and fetched.has_json_ld:
+                link_items.append(
+                    EvidenceItem(
+                        category="PAGE_METADATA",
+                        finding_type=FindingType.VERIFIED_FACT,
+                        title="Schema.org JobPosting structured metadata detected",
+                        why_it_matters="Valid Schema.org JobPosting structured data indicates a professionally published job posting indexable by job search engines.",
+                        evidence="JSON-LD JobPosting block present",
+                        source="PageParser",
+                        weight=0.0,
+                    )
+                )
+
+            for link in (fetched.external_links if fetched else []):
+                lowered = link.lower()
+                if any(chat in lowered for chat in ("t.me/", "telegram.me", "wa.me/", "chat.whatsapp.com")):
+                    link_items.append(
+                        EvidenceItem(
+                            category="EXTERNAL_CHAT_LINK",
+                            finding_type=FindingType.SUSPICIOUS_INDICATOR,
+                            severity=Severity.HIGH,
+                            confidence=ConfidenceLevel.HIGH,
+                            title=f"Page links directly to off-platform chat application: {link[:50]}",
+                            why_it_matters="Scammers often place Telegram or WhatsApp invite links directly on landing pages to bypass platform screening.",
+                            evidence=link[:120],
+                            source="ExternalLinkAuditor",
+                            weight=25.0,
+                        )
+                    )
+
+        all_items = [*detector_items, *infra_items, *link_items]
 
         # Add baseline unverified note if no company registry could be queried
         if company_name:
@@ -187,11 +279,15 @@ class InvestigationService:
             final_url=fetched.final_url if fetched else None,
             fetch_status=fetch_status,
             fetch_note=fetched.fetch_note if fetched else None,
+            http_status=fetched.http_status if fetched else None,
+            is_https=fetched.is_https if fetched else (request.job_url.lower().startswith("https://") if request.job_url else None),
+            platform=posting.platform or (fetched.platform if fetched else None) or None,
+            has_json_ld=fetched.has_json_ld if fetched else False,
+            word_count=fetched.word_count if (fetched and fetched.word_count) else (len(description.split()) if description else 0),
             title=title or None,
             company_name=company_name or None,
             location=location or None,
             salary_text=salary_text or None,
-            platform=request.platform,
             company_domain=company_domain,
             recruiter_domain=recruiter_domain,
             extracted_emails=extracted_emails,

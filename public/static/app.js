@@ -96,23 +96,37 @@
 
     for (const intel of intelList) {
       const box = el("div", "finding-item");
-      box.appendChild(el("div", "finding-title", intel.domain));
+      const titleRow = el("div", "finding-title", intel.domain);
+      box.appendChild(titleRow);
+
       const ageText =
         intel.domain_age_days !== null && intel.domain_age_days !== undefined
-          ? `${intel.domain_age_days} days (${intel.registered_at || "unknown date"})`
-          : "Unknown";
-      const mxText = intel.has_mx === null ? "Unknown" : intel.has_mx ? "Valid MX" : "No MX";
-      const spfText = intel.has_spf === null ? "Unknown" : intel.has_spf ? "Yes" : "No";
-      box.appendChild(
-        el(
-          "div",
-          "finding-meta",
-          `Status: ${intel.status}${intel.from_cache ? " (cached)" : ""} | Mail: ${mxText} | SPF: ${spfText}`
-        )
-      );
-      box.appendChild(el("div", null, `Domain age: ${ageText}`));
+          ? `${intel.domain_age_days} days (~${(intel.domain_age_days / 365.25).toFixed(1)} years old)`
+          : "Registration date not disclosed in public RDAP";
+
+      const mxText =
+        intel.has_mx === null
+          ? "Lookup unverified"
+          : intel.has_mx
+          ? "Active (Can receive emails)"
+          : "No MX Records (Cannot receive email)";
+
+      const spfText =
+        intel.has_spf === null
+          ? "Unknown"
+          : intel.has_spf
+          ? "Configured (Protects against spoofing)"
+          : "Missing (Vulnerable to spoofing)";
+
+      box.appendChild(el("div", null, `Domain Age: ${ageText}`));
+      box.appendChild(el("div", "finding-meta", `Mail Exchange (MX): ${mxText}`));
+      box.appendChild(el("div", "finding-meta", `SPF Policy: ${spfText}`));
+
       if (intel.registrar) {
         box.appendChild(el("div", "finding-meta", `Registrar: ${intel.registrar}`));
+      }
+      if (intel.registered_at) {
+        box.appendChild(el("div", "finding-meta", `Registered On: ${intel.registered_at}`));
       }
       container.appendChild(box);
     }
@@ -137,6 +151,7 @@
       details.fetch_status !== "NOT_REQUESTED" &&
       details.fetch_status !== "FETCHED"
     ) {
+      fetchNotice.className = "banner warn-banner";
       fetchNotice.textContent = `${details.fetch_status}: ${details.fetch_note || ""}`;
       fetchNotice.classList.remove("hidden");
       if (
@@ -145,6 +160,10 @@
       ) {
         manualDetails.open = true;
       }
+    } else if (details.fetch_status === "FETCHED") {
+      fetchNotice.className = "banner info-banner";
+      fetchNotice.textContent = `FETCH SUCCESS: Successfully extracted public page content from ${details.final_url || details.job_url}${details.word_count ? ` (~${details.word_count} words analyzed)` : ""}.`;
+      fetchNotice.classList.remove("hidden");
     } else {
       fetchNotice.classList.add("hidden");
     }
@@ -152,14 +171,44 @@
     const kvList = document.getElementById("extracted-list");
     clearEl(kvList);
     const rows = [
-      ["Title", details.title || "Not detected"],
-      ["Company", details.company_name || "Not detected"],
-      ["Location", details.location || "Not detected"],
+      ["Submitted Link", details.job_url || "None"],
+      [
+        "Final Resolved URL",
+        details.final_url && details.final_url !== details.job_url
+          ? `${details.final_url} (Redirected)`
+          : details.final_url || details.job_url || "None",
+      ],
+      [
+        "Protocol Security",
+        details.is_https === true
+          ? "HTTPS Encrypted"
+          : details.is_https === false
+          ? "HTTP Insecure (Unencrypted)"
+          : "None",
+      ],
+      ["Platform Identified", details.platform || "Direct / Standalone Site"],
+      [
+        "Crawl / HTTP Status",
+        `${details.fetch_status}${details.http_status ? ` (HTTP ${details.http_status})` : ""}`,
+      ],
+      [
+        "Structured Data (JSON-LD)",
+        details.has_json_ld ? "Yes (Schema.org JobPosting detected)" : "None detected",
+      ],
+      ["Content Volume", details.word_count ? `~${details.word_count} words analyzed` : "None"],
+      ["Job Title", details.title || "Not detected in page"],
+      ["Company Name", details.company_name || "Not detected in page"],
+      ["Location", details.location || "Not listed"],
       ["Salary", details.salary_text || "Not listed"],
       ["Company Domain", details.company_domain || "None"],
       ["Recruiter Domain", details.recruiter_domain || "None"],
       ["Emails Found", (details.extracted_emails || []).join(", ") || "None"],
-      ["Fetch Status", details.fetch_status || "NOT_REQUESTED"],
+      [
+        "External Links Found",
+        details.external_links && details.external_links.length > 0
+          ? details.external_links.join(", ")
+          : "None",
+      ],
     ];
     for (const [label, val] of rows) {
       kvList.appendChild(el("dt", null, label));

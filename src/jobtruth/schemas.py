@@ -123,11 +123,15 @@ class ExtractedJobDetails(BaseModel):
     final_url: str | None = None
     fetch_status: str = "NOT_REQUESTED"
     fetch_note: str | None = None
+    http_status: int | None = None
+    is_https: bool | None = None
+    platform: str | None = None
+    has_json_ld: bool = False
+    word_count: int = 0
     title: str | None = None
     company_name: str | None = None
     location: str | None = None
     salary_text: str | None = None
-    platform: str | None = None
     company_domain: str | None = None
     recruiter_domain: str | None = None
     extracted_emails: list[str] = Field(default_factory=list)

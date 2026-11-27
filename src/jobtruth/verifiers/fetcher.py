@@ -34,6 +34,11 @@ class FetchedPageData:
     fetch_status: str
     fetch_note: str
     final_url: str | None = None
+    http_status: int | None = None
+    is_https: bool | None = None
+    platform: str | None = None
+    has_json_ld: bool = False
+    word_count: int = 0
     title: str | None = None
     company_name: str | None = None
     location: str | None = None
@@ -42,6 +47,39 @@ class FetchedPageData:
     company_url: str | None = None
     extracted_emails: list[str] = field(default_factory=list)
     external_links: list[str] = field(default_factory=list)
+
+
+def detect_platform(url: str | None) -> str | None:
+    """Identify recruitment platform or job board from host name."""
+    if not url:
+        return None
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except Exception:
+        return None
+    if "linkedin.com" in host:
+        return "LinkedIn"
+    if "indeed.com" in host:
+        return "Indeed"
+    if "glassdoor.com" in host:
+        return "Glassdoor"
+    if "greenhouse.io" in host:
+        return "Greenhouse ATS"
+    if "lever.co" in host:
+        return "Lever ATS"
+    if "workday.com" in host or "myworkdayjobs.com" in host:
+        return "Workday ATS"
+    if "smartrecruiters.com" in host:
+        return "SmartRecruiters ATS"
+    if "ashbyhq.com" in host:
+        return "Ashby ATS"
+    if "workable.com" in host:
+        return "Workable ATS"
+    if "rozee.pk" in host:
+        return "Rozee.pk"
+    if "ziprecruiter.com" in host:
+        return "ZipRecruiter"
+    return None
 
 
 class _JobHTMLParser(HTMLParser):
@@ -198,8 +236,19 @@ def _extract_location_from_ld(job_location: object) -> str | None:
     return None
 
 
-def parse_job_html(html_text: str, base_url: str) -> FetchedPageData:
+def parse_job_html(
+    html_text: str,
+    base_url: str,
+    http_status: int | None = 200,
+    is_https: bool | None = None,
+    platform: str | None = None,
+) -> FetchedPageData:
     """Parse raw HTML into structured job fields without network I/O."""
+    if is_https is None:
+        is_https = base_url.startswith("https://")
+    if not platform:
+        platform = detect_platform(base_url)
+
     lower_sample = html_text[:25000].lower()
     if any(marker in lower_sample for marker in _WALL_MARKERS) and len(html_text) < 40000:
         return FetchedPageData(
@@ -209,6 +258,9 @@ def parse_job_html(html_text: str, base_url: str) -> FetchedPageData:
                 "Please copy and paste the job description manually."
             ),
             final_url=base_url,
+            http_status=http_status,
+            is_https=is_https,
+            platform=platform,
         )
 
     parser = _JobHTMLParser()
@@ -280,10 +332,18 @@ def parse_job_html(html_text: str, base_url: str) -> FetchedPageData:
         if lowered not in emails:
             emails.append(lowered)
 
+    has_json_ld = bool(parser.json_ld_blocks)
+    words = len((description or visible_text).split())
+
     return FetchedPageData(
         fetch_status="FETCHED",
         fetch_note="Page content extracted cleanly.",
         final_url=base_url,
+        http_status=http_status,
+        is_https=is_https,
+        platform=platform,
+        has_json_ld=has_json_ld,
+        word_count=words,
         title=title[:300] if title else None,
         company_name=company_name[:200] if company_name else None,
         location=location[:200] if location else None,
@@ -332,22 +392,32 @@ async def fetch_job_page(
         return FetchedPageData(
             fetch_status="BLOCKED_UNSAFE_URL",
             fetch_note=str(exc),
+            final_url=job_url,
+            is_https=job_url.startswith("https://"),
+            platform=detect_platform(job_url),
         )
     except HostResolutionError as exc:
         return FetchedPageData(
             fetch_status="UNREACHABLE",
             fetch_note=str(exc),
+            final_url=job_url,
+            is_https=job_url.startswith("https://"),
+            platform=detect_platform(job_url),
         )
 
     host = (urlparse(safe_url).hostname or "").lower()
+    platform = detect_platform(safe_url)
     if any(host == walled or host.endswith(f".{walled}") for walled in _KNOWN_WALLED_HOSTS):
         return FetchedPageData(
             fetch_status="BLOCKED_BY_SITE",
             fetch_note=(
-                f"{host} restricts automated reading under its Terms of Service and login walls. "
-                "URL and domain checks still ran; paste the job description below for full text analysis."
+                f"{host} ({platform or 'Job Board'}) restricts automated reading under its Terms of Service and login walls. "
+                "URL, host, and domain intelligence checks completed; paste the job description below for full text analysis."
             ),
             final_url=safe_url,
+            http_status=403,
+            is_https=safe_url.startswith("https://"),
+            platform=platform,
         )
 
     try:
@@ -361,10 +431,12 @@ async def fetch_job_page(
                 return FetchedPageData(
                     fetch_status="DISALLOWED_BY_ROBOTS",
                     fetch_note=(
-                        "Target site robots.txt disallows automated fetching of this path. "
+                        f"Target site ({host}) robots.txt disallows automated fetching of this path. "
                         "Paste the job description below for full text analysis."
                     ),
                     final_url=safe_url,
+                    is_https=safe_url.startswith("https://"),
+                    platform=platform,
                 )
 
             current_url = safe_url
@@ -392,6 +464,8 @@ async def fetch_job_page(
                     fetch_status="UNREACHABLE",
                     fetch_note="Too many redirects while resolving the job URL.",
                     final_url=current_url,
+                    is_https=current_url.startswith("https://"),
+                    platform=detect_platform(current_url),
                 )
 
             if response.status_code in _BLOCKED_STATUS_CODES:
@@ -402,6 +476,9 @@ async def fetch_job_page(
                         "bot protection). Paste the job description below for full text analysis."
                     ),
                     final_url=current_url,
+                    http_status=response.status_code,
+                    is_https=current_url.startswith("https://"),
+                    platform=detect_platform(current_url),
                 )
 
             if response.status_code >= 400:
@@ -409,6 +486,9 @@ async def fetch_job_page(
                     fetch_status="UNREACHABLE",
                     fetch_note=f"Target URL returned HTTP {response.status_code}.",
                     final_url=current_url,
+                    http_status=response.status_code,
+                    is_https=current_url.startswith("https://"),
+                    platform=detect_platform(current_url),
                 )
 
             content_type = response.headers.get("content-type", "").lower()
@@ -417,18 +497,35 @@ async def fetch_job_page(
                     fetch_status="UNSUPPORTED_CONTENT",
                     fetch_note=f"Unsupported content type '{content_type or 'unknown'}'.",
                     final_url=current_url,
+                    http_status=response.status_code,
+                    is_https=current_url.startswith("https://"),
+                    platform=detect_platform(current_url),
                 )
 
             raw_bytes = response.content[:max_bytes]
             encoding = response.encoding or "utf-8"
             html_text = raw_bytes.decode(encoding, errors="replace")
-            return parse_job_html(html_text, current_url)
+            return parse_job_html(
+                html_text,
+                current_url,
+                http_status=response.status_code,
+                is_https=current_url.startswith("https://"),
+                platform=detect_platform(current_url),
+            )
 
     except SSRFBlockedError as exc:
-        return FetchedPageData(fetch_status="BLOCKED_UNSAFE_URL", fetch_note=str(exc))
+        return FetchedPageData(
+            fetch_status="BLOCKED_UNSAFE_URL",
+            fetch_note=str(exc),
+            final_url=job_url,
+            is_https=job_url.startswith("https://"),
+            platform=detect_platform(job_url),
+        )
     except (HostResolutionError, httpx.HTTPError) as exc:
         return FetchedPageData(
             fetch_status="UNREACHABLE",
             fetch_note=f"Could not fetch URL cleanly ({type(exc).__name__}).",
             final_url=safe_url,
+            is_https=safe_url.startswith("https://"),
+            platform=detect_platform(safe_url),
         )
