@@ -51,38 +51,6 @@ For full technical details, see [docs/SRS.md](docs/SRS.md) and [docs/ARCHITECTUR
 * **Frontend & Extension:** Vanilla HTML, CSS, JavaScript (Manifest V3 for extension)
 * **Testing & Security:** `pytest`, `pytest-cov`, `bandit`, `pip-audit`, `ruff`
 
-## Running Locally
-
-```bash
-# 1. Create and activate virtual environment
-python3 -m venv .venv
-source .venv/bin/activate
-
-# 2. Install package and dev dependencies
-pip install -e ".[dev]"
-
-# 3. Copy example env config (optional)
-cp .env.example .env
-
-# 4. Start the server
-uvicorn jobtruth.main:app --reload
-```
-
-Open `http://127.0.0.1:8000` for the Website UI, or `http://127.0.0.1:8000/docs` for interactive API docs.
-
-## Deploying the Website on Vercel (from GitHub)
-
-1. Push this repository to your GitHub account.
-2. Go to [vercel.com](https://vercel.com), click **Add New Project**, and import your `jobtruth` repository.
-3. Keep the default root directory (Vercel reads `vercel.json`, `pyproject.toml`, and `api/index.py` automatically) and click **Deploy**.
-4. **Important note on Vercel storage:** Because Vercel serverless functions have a read-only bundle filesystem, JobTruth automatically uses `/tmp/jobtruth.db` when `VERCEL=1`. Full investigation reports still return immediately in the UI and save to your browser's `localStorage`, while server-side SQLite history resets between cold starts. For persistent server-side history, deploy the included `Dockerfile` on a host with persistent disk (like Fly.io or Render).
-
-## Using the Browser Extension (`extension/`)
-
-1. Open `chrome://extensions` (or Edge/Brave extensions) and enable **Developer mode**.
-2. Click **Load unpacked** and select the `extension/` directory.
-3. Open any job page (LinkedIn, Indeed, Glassdoor, Rozee.pk, etc.), click the JobTruth extension icon, set your API URL (`http://127.0.0.1:8000` locally or your deployed Vercel URL), and click **Investigate Current Tab**.
-
 ## API Quick Example
 
 ```bash
