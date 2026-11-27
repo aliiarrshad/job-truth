@@ -112,3 +112,9 @@ def test_vercel_path_middleware_prefix_stripping(tmp_path: Path) -> None:
     assert resp3.status_code == 200
     assert "JobTruth" in resp3.text
 
+    # Calling with Vercel x-matched-path header should correctly route to /health
+    resp4 = client.get("/api/index.py", headers={"x-matched-path": "/health"})
+    assert resp4.status_code == 200
+    assert resp4.json()["status"] == "ok"
+
+

@@ -19,20 +19,26 @@ from jobtruth.storage.db import init_db
 from jobtruth.storage.repo import InvestigationRepository
 
 class VercelPathMiddleware:
-    """Strip serverless routing prefixes like /api/index.py or /api/index if injected by rewrites."""
+    """Recover original request route when running behind Vercel serverless rewrites."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
-            path = scope.get("path", "")
-            if path.startswith("/api/index.py"):
-                path = path[len("/api/index.py") :] or "/"
-                scope["path"] = path
-            elif path.startswith("/api/index"):
-                path = path[len("/api/index") :] or "/"
-                scope["path"] = path
+            headers = dict(scope.get("headers", []))
+            matched_path = headers.get(b"x-matched-path")
+            if matched_path:
+                orig = matched_path.decode("utf-8")
+                if "?" in orig:
+                    orig = orig.split("?", 1)[0]
+                scope["path"] = orig
+            else:
+                path = scope.get("path", "")
+                if path.startswith("/api/index.py"):
+                    scope["path"] = path[len("/api/index.py") :] or "/"
+                elif path.startswith("/api/index"):
+                    scope["path"] = path[len("/api/index") :] or "/"
         await self.app(scope, receive, send)
 
 
