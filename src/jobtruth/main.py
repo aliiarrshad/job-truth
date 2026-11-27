@@ -6,8 +6,9 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from jobtruth import __version__
 from jobtruth.api.routes import router as api_router
@@ -17,7 +18,36 @@ from jobtruth.core.service import InvestigationService
 from jobtruth.storage.db import init_db
 from jobtruth.storage.repo import InvestigationRepository
 
-_STATIC_DIR = Path(__file__).resolve().parent / "static"
+class VercelPathMiddleware:
+    """Strip serverless routing prefixes like /api/index.py or /api/index if injected by rewrites."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            path = scope.get("path", "")
+            if path.startswith("/api/index.py"):
+                path = path[len("/api/index.py") :] or "/"
+                scope["path"] = path
+            elif path.startswith("/api/index"):
+                path = path[len("/api/index") :] or "/"
+                scope["path"] = path
+        await self.app(scope, receive, send)
+
+
+def _find_static_dir() -> Path | None:
+    """Locate static directory across local, Docker, and Vercel environments."""
+    candidates = [
+        Path(__file__).resolve().parent / "static",
+        Path.cwd() / "src" / "jobtruth" / "static",
+        Path.cwd() / "public" / "static",
+        Path.cwd() / "static",
+    ]
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    return None
 
 
 def create_app(custom_settings: Settings | None = None) -> FastAPI:
@@ -42,6 +72,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         description="Evidence-based job advertisement investigation API.",
         lifespan=lifespan,
     )
+    application.add_middleware(VercelPathMiddleware)
     application.state.settings = settings
     application.state.repo = repo
     application.state.service = service
@@ -112,12 +143,26 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
     application.include_router(api_router)
 
-    if _STATIC_DIR.exists():
-        application.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
+    static_dir = _find_static_dir()
+    if static_dir and static_dir.exists():
+        application.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
+        index_file = static_dir / "index.html"
+        if not index_file.is_file() and (static_dir.parent / "index.html").is_file():
+            index_file = static_dir.parent / "index.html"
+
+        if index_file.is_file():
+            @application.get("/", include_in_schema=False)
+            def serve_index() -> FileResponse:
+                return FileResponse(str(index_file))
+        else:
+            @application.get("/", include_in_schema=False)
+            def serve_fallback() -> HTMLResponse:
+                return HTMLResponse("<!DOCTYPE html><html><body><h1>JobTruth</h1><p>Running. <a href='/docs'>API Docs</a></p></body></html>")
+    else:
         @application.get("/", include_in_schema=False)
-        def serve_index() -> FileResponse:
-            return FileResponse(str(_STATIC_DIR / "index.html"))
+        def serve_minimal() -> HTMLResponse:
+            return HTMLResponse("<!DOCTYPE html><html><body><h1>JobTruth</h1><p>Running. <a href='/docs'>API Docs</a></p></body></html>")
 
     return application
 

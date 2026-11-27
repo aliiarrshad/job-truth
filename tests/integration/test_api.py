@@ -91,3 +91,24 @@ def test_investigate_legitimate_posting_is_low_risk(tmp_path: Path) -> None:
     data = resp.json()
     assert data["verdict"]["risk_level"] == "LOW RISK"
     assert data["verdict"]["risk_score"] == 0
+
+
+def test_vercel_path_middleware_prefix_stripping(tmp_path: Path) -> None:
+    """Vercel rewrites like /api/index or /api/index.py should resolve correctly."""
+    client = _make_test_client(tmp_path)
+
+    # Calling /api/index/health should strip prefix and reach /health
+    resp1 = client.get("/api/index/health")
+    assert resp1.status_code == 200
+    assert resp1.json()["status"] == "ok"
+
+    # Calling /api/index.py/health should also strip prefix and reach /health
+    resp2 = client.get("/api/index.py/health")
+    assert resp2.status_code == 200
+    assert resp2.json()["status"] == "ok"
+
+    # Calling /api/index should resolve to root /
+    resp3 = client.get("/api/index")
+    assert resp3.status_code == 200
+    assert "JobTruth" in resp3.text
+

@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JobTruth — Job Advertisement Investigator</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div>
+        <h1>JobTruth</h1>
+        <p class="subtitle">Evidence-based job posting &amp; recruitment scam checker</p>
+      </div>
+      <nav class="header-links">
+        <a href="/docs" target="_blank" rel="noopener noreferrer">API Docs</a>
+        <a href="/health" target="_blank" rel="noopener noreferrer">Status</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card form-card">
+      <h2>Investigate a Job Advertisement</h2>
+      <p class="hint">
+        Paste a job link below to extract public details and run domain, email, and fraud pattern checks.
+        For login-walled sites (like LinkedIn or Indeed), expand the manual fields to paste the job description.
+      </p>
+
+      <form id="investigate-form">
+        <div class="field-group">
+          <label for="job_url">Job Advertisement Link (URL)</label>
+          <div class="url-row">
+            <input
+              type="url"
+              id="job_url"
+              name="job_url"
+              placeholder="https://careers.company.com/jobs/role-id"
+            />
+            <button type="submit" id="submit-btn">Investigate</button>
+          </div>
+        </div>
+
+        <details id="manual-details">
+          <summary>Add or override job text &amp; contact details (optional)</summary>
+          <div class="grid-two">
+            <div class="field-group">
+              <label for="title">Job Title</label>
+              <input type="text" id="title" name="title" placeholder="e.g. Junior Python Developer" />
+            </div>
+            <div class="field-group">
+              <label for="company_name">Company Name</label>
+              <input type="text" id="company_name" name="company_name" placeholder="e.g. Acme Systems" />
+            </div>
+            <div class="field-group">
+              <label for="company_url">Company Website</label>
+              <input type="url" id="company_url" name="company_url" placeholder="https://company.com" />
+            </div>
+            <div class="field-group">
+              <label for="recruiter_email">Recruiter Email</label>
+              <input type="email" id="recruiter_email" name="recruiter_email" placeholder="hr@company.com" />
+            </div>
+            <div class="field-group">
+              <label for="salary_text">Listed Salary</label>
+              <input type="text" id="salary_text" name="salary_text" placeholder="e.g. $50/hr or PKR 120,000/mo" />
+            </div>
+            <div class="field-group">
+              <label for="platform">Platform</label>
+              <input type="text" id="platform" name="platform" placeholder="e.g. LinkedIn, Rozee.pk, Direct" />
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="description">Job Description Text</label>
+            <textarea
+              id="description"
+              name="description"
+              rows="6"
+              placeholder="Paste the full job advertisement text here..."
+            ></textarea>
+          </div>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="enable_network_checks" checked />
+            Run live domain age (RDAP), DNS MX, and URL fetch checks
+          </label>
+        </details>
+      </form>
+
+      <div id="error-banner" class="banner error-banner hidden" role="alert"></div>
+      <div id="loading-banner" class="banner info-banner hidden">Running checks and analyzing evidence...</div>
+    </section>
+
+    <section id="results-section" class="hidden">
+      <div id="verdict-card" class="card verdict-card">
+        <div class="verdict-top">
+          <div>
+            <span id="risk-badge" class="badge"></span>
+            <span id="confidence-badge" class="badge badge-neutral"></span>
+          </div>
+          <div class="score-box">
+            <span id="risk-score-value">0</span><span class="score-max">/100</span>
+          </div>
+        </div>
+        <p id="verdict-summary" class="verdict-summary"></p>
+        <div id="fetch-notice" class="banner warn-banner hidden"></div>
+      </div>
+
+      <div class="grid-two">
+        <div class="card">
+          <h3>Extracted Job Details</h3>
+          <dl id="extracted-list" class="kv-list"></dl>
+        </div>
+        <div class="card">
+          <h3>Domain &amp; Mail Server Intel</h3>
+          <div id="domain-intel-list"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Suspicious Indicators</h3>
+        <div id="suspicious-list"></div>
+      </div>
+
+      <div class="grid-two">
+        <div class="card">
+          <h3>Verified Facts</h3>
+          <div id="verified-list"></div>
+        </div>
+        <div class="card">
+          <h3>Unverified Claims &amp; Missing Info</h3>
+          <div id="unverified-list"></div>
+          <ul id="missing-list" class="bullet-list"></ul>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Recommended Next Steps</h3>
+        <ul id="recommendations-list" class="bullet-list"></ul>
+      </div>
+    </section>
+
+    <section class="card" id="history-section">
+      <div class="history-header">
+        <h3>Recent Checks (This Browser)</h3>
+        <button type="button" id="clear-history-btn" class="btn-secondary">Clear</button>
+      </div>
+      <div id="history-list" class="history-list"></div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
