@@ -247,11 +247,20 @@
     loadingBanner.classList.remove("hidden");
     submitBtn.disabled = true;
 
+    let rawUrl = (document.getElementById("job_url").value || "").trim();
+    if (rawUrl && !/^https?:\/\//i.test(rawUrl)) {
+      rawUrl = "https://" + rawUrl;
+    }
+    let rawCompanyUrl = (document.getElementById("company_url").value || "").trim();
+    if (rawCompanyUrl && !/^https?:\/\//i.test(rawCompanyUrl)) {
+      rawCompanyUrl = "https://" + rawCompanyUrl;
+    }
+
     const payload = {
-      job_url: document.getElementById("job_url").value.trim() || null,
+      job_url: rawUrl || null,
       title: document.getElementById("title").value.trim() || null,
       company_name: document.getElementById("company_name").value.trim() || null,
-      company_url: document.getElementById("company_url").value.trim() || null,
+      company_url: rawCompanyUrl || null,
       recruiter_email: document.getElementById("recruiter_email").value.trim() || null,
       salary_text: document.getElementById("salary_text").value.trim() || null,
       platform: document.getElementById("platform").value.trim() || null,
