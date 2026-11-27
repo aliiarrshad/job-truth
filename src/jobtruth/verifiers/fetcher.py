@@ -9,6 +9,7 @@ from urllib.robotparser import RobotFileParser
 
 import httpx
 
+from jobtruth.schemas import CompanyProfile, CompanyVerificationStatus
 from jobtruth.verifiers.ssrf import HostResolutionError, SSRFBlockedError, validate_safe_url
 
 _USER_AGENT = "JobTruthBot/0.1 (+https://github.com/aliiarrshad/jobtruth)"
@@ -528,4 +529,282 @@ async def fetch_job_page(
             final_url=safe_url,
             is_https=safe_url.startswith("https://"),
             platform=detect_platform(safe_url),
+        )
+
+
+def _find_organization_ld(node: object) -> dict[str, object] | None:
+    """Recursively search parsed JSON-LD for an Organization or Corporation block."""
+    if isinstance(node, dict):
+        node_type = node.get("@type")
+        org_types = {"Organization", "Corporation", "LocalBusiness", "EducationalOrganization"}
+        if node_type in org_types or (
+            isinstance(node_type, list) and any(t in org_types for t in node_type)
+        ):
+            return node
+        for key in ("@graph", "mainEntity", "publisher", "hiringOrganization"):
+            if key in node:
+                found = _find_organization_ld(node[key])
+                if found:
+                    return found
+    elif isinstance(node, list):
+        for item in node:
+            found = _find_organization_ld(item)
+            if found:
+                return found
+    return None
+
+
+def parse_company_html(
+    html_text: str,
+    base_url: str,
+    company_name: str | None = None,
+) -> CompanyProfile:
+    """Extract corporate intelligence, metadata, social footprint, and career links from HTML."""
+    parser = _JobHTMLParser()
+    parser.feed(html_text)
+
+    domain = (urlparse(base_url).hostname or "").lower()
+    is_https = base_url.lower().startswith("https://")
+
+    # 1. Search for Schema.org Organization in JSON-LD
+    org_ld: dict[str, object] | None = None
+    for block in parser.json_ld_blocks:
+        try:
+            parsed_json = json.loads(block)
+        except json.JSONDecodeError:
+            continue
+        org_ld = _find_organization_ld(parsed_json)
+        if org_ld:
+            break
+
+    # 2. Extract or infer company name
+    resolved_name = company_name
+    if not resolved_name and org_ld:
+        raw_name = org_ld.get("name") or org_ld.get("legalName")
+        if isinstance(raw_name, str) and raw_name.strip():
+            resolved_name = raw_name.strip()
+    if not resolved_name:
+        resolved_name = parser.meta_tags.get("og:site_name")
+    if not resolved_name and parser.page_title:
+        # e.g. "Stripe | Financial Infrastructure" -> "Stripe"
+        split_title = re.split(r"[-|:•—]", parser.page_title, maxsplit=1)
+        if split_title and split_title[0].strip():
+            candidate = split_title[0].strip()
+            if len(candidate) <= 40:
+                resolved_name = candidate
+
+    # 3. Description / About
+    description: str | None = None
+    if org_ld:
+        raw_desc = org_ld.get("description")
+        if isinstance(raw_desc, str) and raw_desc.strip():
+            description = _strip_html_tags(raw_desc)
+    if not description:
+        description = (
+            parser.meta_tags.get("og:description")
+            or parser.meta_tags.get("description")
+            or parser.meta_tags.get("twitter:description")
+        )
+    if not description:
+        # Fallback to first coherent paragraph of visible text
+        for part in parser.text_parts:
+            if len(part) > 60 and not any(skip in part.lower() for skip in ("cookie", "javascript", "privacy policy")):
+                description = part[:300]
+                break
+
+    # 4. Headquarters / Location
+    headquarters: str | None = None
+    if org_ld:
+        addr = org_ld.get("address")
+        if isinstance(addr, dict):
+            parts = [
+                str(addr.get(k, "")).strip()
+                for k in ("streetAddress", "addressLocality", "addressRegion", "addressCountry")
+            ]
+            headquarters = ", ".join(p for p in parts if p) or None
+        elif isinstance(addr, str) and addr.strip():
+            headquarters = addr.strip()
+
+    # 5. Founding Year
+    founding_year: str | None = None
+    if org_ld:
+        raw_founding = org_ld.get("foundingDate")
+        if raw_founding:
+            founding_year = str(raw_founding)[:4]
+
+    # 6. Industry / Keywords
+    industry: str | None = None
+    if org_ld:
+        raw_ind = org_ld.get("industry") or org_ld.get("knowsAbout")
+        if isinstance(raw_ind, str) and raw_ind.strip():
+            industry = raw_ind.strip()
+        elif isinstance(raw_ind, list) and raw_ind:
+            industry = ", ".join(str(i) for i in raw_ind[:3])
+    if not industry:
+        raw_kw = parser.meta_tags.get("keywords")
+        if raw_kw:
+            industry = ", ".join(k.strip() for k in raw_kw.split(",")[:4] if k.strip())
+
+    # 7. Social Profiles
+    social_profiles: list[str] = []
+    social_patterns = (
+        re.compile(r"https?://(?:www\.)?linkedin\.com/company/[A-Za-z0-9_-]+", re.IGNORECASE),
+        re.compile(r"https?://(?:www\.)?github\.com/[A-Za-z0-9_-]+", re.IGNORECASE),
+        re.compile(r"https?://(?:www\.)?(?:twitter\.com|x\.com)/[A-Za-z0-9_]+", re.IGNORECASE),
+        re.compile(r"https?://(?:www\.)?facebook\.com/[A-Za-z0-9_.-]+", re.IGNORECASE),
+        re.compile(r"https?://(?:www\.)?youtube\.com/(?:@[A-Za-z0-9_.-]+|c/[A-Za-z0-9_.-]+|channel/[A-Za-z0-9_.-]+)", re.IGNORECASE),
+    )
+
+    # Check JSON-LD sameAs
+    if org_ld:
+        same_as = org_ld.get("sameAs")
+        if isinstance(same_as, str):
+            same_as = [same_as]
+        if isinstance(same_as, list):
+            for s in same_as:
+                if isinstance(s, str) and s.startswith(("http://", "https://")):
+                    if s not in social_profiles:
+                        social_profiles.append(s)
+
+    # Check links in HTML
+    ignored_paths = ("/sharer", "/share", "/intent", "/privacy", "/tos", "/login", "/signup", "/about", "/pricing")
+    for href in parser.links:
+        for pat in social_patterns:
+            m = pat.search(href)
+            if m:
+                match_url = m.group(0)
+                if not any(match_url.lower().endswith(p) for p in ignored_paths):
+                    if match_url not in social_profiles and len(social_profiles) < 8:
+                        social_profiles.append(match_url)
+
+    # 8. Career Page URL
+    career_page_url: str | None = None
+    career_patterns = (
+        re.compile(r"/careers\b", re.IGNORECASE),
+        re.compile(r"/jobs\b", re.IGNORECASE),
+        re.compile(r"/join-us\b", re.IGNORECASE),
+        re.compile(r"/work-with-us\b", re.IGNORECASE),
+        re.compile(r"boards\.greenhouse\.io", re.IGNORECASE),
+        re.compile(r"jobs\.lever\.co", re.IGNORECASE),
+        re.compile(r"myworkdayjobs\.com", re.IGNORECASE),
+        re.compile(r"ashbyhq\.com", re.IGNORECASE),
+    )
+    for href in parser.links:
+        if any(cp.search(href) for cp in career_patterns):
+            career_page_url = urljoin(base_url, href)
+            break
+
+    # 9. Contact Emails
+    contact_emails: list[str] = []
+    if org_ld:
+        raw_email = org_ld.get("email")
+        if isinstance(raw_email, str) and _EMAIL_RE.fullmatch(raw_email.strip()):
+            contact_emails.append(raw_email.strip().lower())
+
+    for href in parser.links:
+        if href.lower().startswith("mailto:"):
+            clean = href[7:].split("?", maxsplit=1)[0].strip().lower()
+            if _EMAIL_RE.fullmatch(clean) and clean not in contact_emails:
+                contact_emails.append(clean)
+
+    for em in _EMAIL_RE.findall(" ".join(parser.text_parts)):
+        clean = em.lower()
+        if not clean.endswith((".png", ".jpg", ".svg", "example.com")) and clean not in contact_emails:
+            contact_emails.append(clean)
+            if len(contact_emails) >= 5:
+                break
+
+    return CompanyProfile(
+        name=resolved_name[:120] if resolved_name else None,
+        website_url=base_url[:500],
+        canonical_domain=domain or None,
+        description=description[:600] if description else None,
+        industry=industry[:120] if industry else None,
+        headquarters=headquarters[:150] if headquarters else None,
+        founding_year=founding_year,
+        social_profiles=social_profiles[:8],
+        contact_emails=contact_emails[:5],
+        career_page_url=career_page_url[:500] if career_page_url else None,
+        is_https=is_https,
+        verification_status=CompanyVerificationStatus.REPUTABLE_DOMAIN if domain else CompanyVerificationStatus.NOT_AVAILABLE,
+        verification_summary=f"Public corporate web presence identified on {domain}." if domain else None,
+    )
+
+
+async def fetch_company_profile(
+    company_url: str,
+    company_name: str | None = None,
+    timeout_s: float = 3.5,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> CompanyProfile:
+    """Politely fetch and synthesize public corporate details from an organization's website."""
+    try:
+        safe_url = validate_safe_url(company_url)
+    except (SSRFBlockedError, HostResolutionError) as exc:
+        domain = (urlparse(company_url).hostname or "").lower()
+        return CompanyProfile(
+            name=company_name,
+            website_url=company_url,
+            canonical_domain=domain or None,
+            verification_status=CompanyVerificationStatus.UNVERIFIED_NO_ONLINE_PRESENCE,
+            verification_summary=f"Could not reach company website ({exc}).",
+        )
+
+    domain = (urlparse(safe_url).hostname or "").lower()
+
+    try:
+        async with httpx.AsyncClient(
+            follow_redirects=False,
+            timeout=timeout_s,
+            transport=transport,
+        ) as client:
+            current_url = safe_url
+            response: httpx.Response | None = None
+
+            for _ in range(3):
+                resp = await client.get(
+                    current_url,
+                    headers={
+                        "User-Agent": _USER_AGENT,
+                        "Accept": "text/html,application/xhtml+xml",
+                    },
+                )
+                if resp.status_code in {301, 302, 303, 307, 308}:
+                    loc = resp.headers.get("location")
+                    if not loc:
+                        break
+                    next_url = urljoin(current_url, loc)
+                    current_url = validate_safe_url(next_url)
+                    continue
+                response = resp
+                break
+
+            if response is None or response.status_code >= 400:
+                return CompanyProfile(
+                    name=company_name,
+                    website_url=safe_url,
+                    canonical_domain=domain or None,
+                    is_https=safe_url.startswith("https://"),
+                    verification_status=CompanyVerificationStatus.UNVERIFIED_NO_ONLINE_PRESENCE,
+                    verification_summary=f"Company website returned HTTP {response.status_code if response else 'timeout'}.",
+                )
+
+            raw_bytes = response.content[:500_000]
+            encoding = response.encoding or "utf-8"
+            html_text = raw_bytes.decode(encoding, errors="replace")
+
+            return parse_company_html(
+                html_text=html_text,
+                base_url=current_url,
+                company_name=company_name,
+            )
+
+    except (SSRFBlockedError, HostResolutionError, httpx.HTTPError) as exc:
+        return CompanyProfile(
+            name=company_name,
+            website_url=safe_url,
+            canonical_domain=domain or None,
+            is_https=safe_url.startswith("https://"),
+            verification_status=CompanyVerificationStatus.UNVERIFIED_NO_ONLINE_PRESENCE,
+            verification_summary=f"Network error while scraping company details ({type(exc).__name__}).",
         )

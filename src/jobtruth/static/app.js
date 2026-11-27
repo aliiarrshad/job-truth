@@ -132,8 +132,189 @@
     }
   }
 
+  function badgeClassForDossierStatus(status) {
+    switch (status) {
+      case "VERIFIED_ESTABLISHED":
+        return "badge badge-low";
+      case "REPUTABLE_DOMAIN":
+        return "badge badge-neutral";
+      case "UNVERIFIED_NEW_DOMAIN":
+        return "badge badge-high";
+      case "DOMAIN_MISMATCH":
+        return "badge badge-crit";
+      default:
+        return "badge badge-neutral";
+    }
+  }
+
+  function renderCompanyDossier(profile) {
+    const card = document.getElementById("company-dossier-card");
+    if (!profile) {
+      if (card) card.classList.add("hidden");
+      return;
+    }
+    if (card) card.classList.remove("hidden");
+
+    const nameEl = document.getElementById("dossier-company-name");
+    if (nameEl) {
+      nameEl.textContent = profile.name || profile.canonical_domain || "Company Entity Details";
+    }
+
+    const statusBadge = document.getElementById("dossier-status-badge");
+    if (statusBadge) {
+      statusBadge.className = badgeClassForDossierStatus(profile.verification_status);
+      const statusLabels = {
+        VERIFIED_ESTABLISHED: "VERIFIED CORPORATE ENTITY",
+        REPUTABLE_DOMAIN: "ACTIVE ONLINE PRESENCE",
+        UNVERIFIED_NEW_DOMAIN: "NEW / UNVERIFIED DOMAIN",
+        DOMAIN_MISMATCH: "RECRUITER DOMAIN MISMATCH",
+        UNVERIFIED_NO_ONLINE_PRESENCE: "UNVERIFIED WEB PRESENCE",
+        NOT_AVAILABLE: "LIMITED INTEL",
+      };
+      statusBadge.textContent = statusLabels[profile.verification_status] || profile.verification_status;
+    }
+
+    const summaryEl = document.getElementById("dossier-summary");
+    if (summaryEl) {
+      summaryEl.textContent = profile.verification_summary || "Automated intelligence gathered from public online sources.";
+    }
+
+    const linksContainer = document.getElementById("dossier-official-links");
+    if (linksContainer) {
+      clearEl(linksContainer);
+      if (profile.website_url) {
+        const webA = el("a", "dossier-btn-link", "Official Website ↗");
+        webA.href = profile.website_url;
+        webA.target = "_blank";
+        webA.rel = "noopener noreferrer";
+        linksContainer.appendChild(webA);
+      }
+      if (profile.career_page_url) {
+        const carA = el("a", "dossier-btn-link", "Careers Portal ↗");
+        carA.href = profile.career_page_url;
+        carA.target = "_blank";
+        carA.rel = "noopener noreferrer";
+        linksContainer.appendChild(carA);
+      }
+    }
+
+    const domainEl = document.getElementById("dossier-domain");
+    if (domainEl) {
+      if (profile.canonical_domain) {
+        domainEl.textContent = `${profile.canonical_domain} (${profile.is_https ? "HTTPS Secure" : "HTTP Insecure"})`;
+      } else {
+        domainEl.textContent = "Not Detected";
+      }
+    }
+
+    const ageEl = document.getElementById("dossier-age");
+    if (ageEl) {
+      if (profile.domain_age_days !== null && profile.domain_age_days !== undefined) {
+        ageEl.textContent = `${profile.domain_age_days} days (~${(profile.domain_age_days / 365.25).toFixed(1)} years)`;
+      } else {
+        ageEl.textContent = "RDAP Unverified";
+      }
+    }
+
+    const mxEl = document.getElementById("dossier-mx");
+    if (mxEl) {
+      if (profile.has_mx_records === true) {
+        mxEl.textContent = "Active (Verified MX)";
+      } else if (profile.has_mx_records === false) {
+        mxEl.textContent = "No MX (Cannot receive email)";
+      } else {
+        mxEl.textContent = "DNS Unverified";
+      }
+    }
+
+    const indEl = document.getElementById("dossier-industry");
+    if (indEl) {
+      const indParts = [];
+      if (profile.industry) indParts.push(profile.industry);
+      if (profile.headquarters) indParts.push(profile.headquarters);
+      if (profile.founding_year) indParts.push(`Est. ${profile.founding_year}`);
+      indEl.textContent = indParts.length > 0 ? indParts.join(" • ") : "Not publicly disclosed";
+    }
+
+    const descContainer = document.getElementById("dossier-desc-container");
+    const descEl = document.getElementById("dossier-description");
+    if (descContainer && descEl) {
+      if (profile.description) {
+        descEl.textContent = profile.description;
+        descContainer.classList.remove("hidden");
+      } else {
+        descContainer.classList.add("hidden");
+      }
+    }
+
+    const socialsContainer = document.getElementById("dossier-socials");
+    if (socialsContainer) {
+      clearEl(socialsContainer);
+      if (profile.social_profiles && profile.social_profiles.length > 0) {
+        for (const soc of profile.social_profiles) {
+          let label = "Profile";
+          const lsoc = soc.toLowerCase();
+          if (lsoc.includes("linkedin.com")) label = "LinkedIn";
+          else if (lsoc.includes("github.com")) label = "GitHub";
+          else if (lsoc.includes("twitter.com") || lsoc.includes("x.com")) label = "X / Twitter";
+          else if (lsoc.includes("facebook.com")) label = "Facebook";
+          else if (lsoc.includes("youtube.com")) label = "YouTube";
+
+          const tag = el("span", "channel-tag");
+          const a = el("a", null, `${label} ↗`);
+          a.href = soc;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          tag.appendChild(a);
+          socialsContainer.appendChild(tag);
+        }
+      } else {
+        socialsContainer.appendChild(el("span", "hint", "No public social links detected on homepage."));
+      }
+    }
+
+    const contactContainer = document.getElementById("dossier-contact");
+    if (contactContainer) {
+      clearEl(contactContainer);
+      if (profile.contact_emails && profile.contact_emails.length > 0) {
+        for (const em of profile.contact_emails) {
+          const tag = el("span", "channel-tag", `✉ ${em}`);
+          contactContainer.appendChild(tag);
+        }
+      } else {
+        contactContainer.appendChild(el("span", "hint", "No corporate contact email identified in public markup."));
+      }
+    }
+
+    const regContainer = document.getElementById("dossier-registries-list");
+    if (regContainer) {
+      clearEl(regContainer);
+      if (profile.registry_links && profile.registry_links.length > 0) {
+        for (const reg of profile.registry_links) {
+          const rCard = el("div", "registry-card");
+          const head = el("div", "registry-header");
+          head.appendChild(el("span", "registry-name", reg.name));
+          head.appendChild(el("span", "registry-jur", reg.jurisdiction));
+          rCard.appendChild(head);
+
+          rCard.appendChild(el("p", "registry-inst", reg.instructions));
+
+          const actA = el("a", "registry-action", "Search Registry ↗");
+          actA.href = reg.search_url;
+          actA.target = "_blank";
+          actA.rel = "noopener noreferrer";
+          rCard.appendChild(actA);
+
+          regContainer.appendChild(rCard);
+        }
+      }
+    }
+  }
+
   function renderReport(data) {
     resultsSection.classList.remove("hidden");
+
+    renderCompanyDossier(data.company_profile);
 
     const riskBadge = document.getElementById("risk-badge");
     riskBadge.className = badgeClassForRisk(data.verdict.risk_level);

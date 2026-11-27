@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 import logging
+from urllib.parse import quote_plus
 import uuid
 
 import httpx
@@ -18,6 +19,8 @@ from jobtruth.detectors.claims import ClaimsQualityDetector
 from jobtruth.detectors.financial import FinancialScamDetector
 from jobtruth.detectors.identity import IdentityDetector
 from jobtruth.schemas import (
+    CompanyProfile,
+    CompanyVerificationStatus,
     ConfidenceLevel,
     DomainIntel,
     EvidenceItem,
@@ -25,6 +28,7 @@ from jobtruth.schemas import (
     FindingType,
     InvestigationRequest,
     InvestigationResponse,
+    RegistrySearchLink,
     Severity,
 )
 from jobtruth.scoring.engine import (
@@ -34,10 +38,59 @@ from jobtruth.scoring.engine import (
     score_investigation,
 )
 from jobtruth.storage.repo import InvestigationRepository
-from jobtruth.verifiers.fetcher import FetchedPageData, fetch_job_page
+from jobtruth.verifiers.fetcher import FetchedPageData, fetch_company_profile, fetch_job_page
 from jobtruth.verifiers.rdap import verify_domain
 
 logger = logging.getLogger("jobtruth.service")
+
+_GENERIC_JOB_HOSTS = frozenset({
+    "linkedin.com",
+    "indeed.com",
+    "glassdoor.com",
+    "ziprecruiter.com",
+    "rozee.pk",
+    "greenhouse.io",
+    "lever.co",
+    "myworkdayjobs.com",
+    "workday.com",
+    "ashbyhq.com",
+    "smartrecruiters.com",
+    "workable.com",
+})
+
+
+def generate_registry_links(company_name: str | None) -> list[RegistrySearchLink]:
+    """Provide verified direct search links to national corporate registries."""
+    clean_name = company_name.strip() if company_name and company_name.strip() else ""
+    encoded_name = quote_plus(clean_name)
+    query_param = f"?q={encoded_name}" if encoded_name else ""
+
+    return [
+        RegistrySearchLink(
+            name="SECP eZfile & Public Search",
+            jurisdiction="Pakistan",
+            search_url="https://eservices.secp.gov.pk/eServices/NameSearch.jsp",
+            instructions="Official Securities and Exchange Commission of Pakistan incorporation and company name search.",
+        ),
+        RegistrySearchLink(
+            name="UK Companies House",
+            jurisdiction="United Kingdom",
+            search_url=f"https://find-and-update.company-information.service.gov.uk/search/companies{query_param}",
+            instructions="Official UK government registry of incorporated companies, officer records, and annual filings.",
+        ),
+        RegistrySearchLink(
+            name="US SEC EDGAR System",
+            jurisdiction="United States",
+            search_url=f"https://www.sec.gov/edgar/searchedgar/companysearch?companyName={encoded_name}" if encoded_name else "https://www.sec.gov/edgar/searchedgar/companysearch",
+            instructions="Official US Securities and Exchange Commission filings and registrations for public entities.",
+        ),
+        RegistrySearchLink(
+            name="OpenCorporates Global Registry",
+            jurisdiction="Global (140M+ entities)",
+            search_url=f"https://opencorporates.com/companies{query_param}",
+            instructions="World's largest open database of registered commercial entities across international jurisdictions.",
+        ),
+    ]
 
 
 class InvestigationService:
@@ -229,7 +282,98 @@ class InvestigationService:
                         )
                     )
 
-        all_items = [*detector_items, *infra_items, *link_items]
+        # Scrape and cross-verify company online presence and corporate intelligence
+        candidate_company_url: str | None = None
+        if company_url:
+            candidate_company_url = company_url
+        elif company_domain and not any(company_domain == g or company_domain.endswith(f".{g}") for g in _GENERIC_JOB_HOSTS):
+            candidate_company_url = f"https://{company_domain}"
+        elif job_domain and not any(job_domain == g or job_domain.endswith(f".{g}") for g in _GENERIC_JOB_HOSTS):
+            candidate_company_url = f"https://{job_domain}"
+
+        company_profile: CompanyProfile
+        if network_allowed and candidate_company_url:
+            company_profile = await fetch_company_profile(
+                company_url=candidate_company_url,
+                company_name=company_name or None,
+                timeout_s=self.settings.request_timeout_s,
+                transport=rdap_transport,
+            )
+        else:
+            resolved_dom = company_domain or (job_domain if job_domain and not any(job_domain == g or job_domain.endswith(f".{g}") for g in _GENERIC_JOB_HOSTS) else None)
+            company_profile = CompanyProfile(
+                name=company_name or None,
+                website_url=candidate_company_url,
+                canonical_domain=resolved_dom,
+                is_https=candidate_company_url.startswith("https://") if candidate_company_url else None,
+                verification_status=CompanyVerificationStatus.REPUTABLE_DOMAIN if resolved_dom else CompanyVerificationStatus.NOT_AVAILABLE,
+                verification_summary=f"Public web presence recorded on {resolved_dom}." if resolved_dom else "No company website provided for online verification.",
+            )
+
+        if company_name and not company_profile.name:
+            company_profile.name = company_name
+
+        # Align company profile with domain intelligence (age, MX, registrar)
+        matched_intel = next(
+            (i for i in domain_intel_list if i.domain == company_profile.canonical_domain or (company_domain and i.domain == company_domain)),
+            None,
+        )
+        if matched_intel:
+            company_profile.domain_age_days = matched_intel.domain_age_days
+            company_profile.domain_registered_at = matched_intel.registered_at
+            company_profile.has_mx_records = matched_intel.has_mx
+
+            if matched_intel.domain_age_days is not None and matched_intel.domain_age_days >= 365 and matched_intel.has_mx:
+                company_profile.verification_status = CompanyVerificationStatus.VERIFIED_ESTABLISHED
+                company_profile.verification_summary = (
+                    f"Established corporate domain verified on {company_profile.canonical_domain} "
+                    f"(registered {matched_intel.domain_age_days} days ago, active MX mail infrastructure)."
+                )
+            elif matched_intel.domain_age_days is not None and matched_intel.domain_age_days < 30:
+                company_profile.verification_status = CompanyVerificationStatus.UNVERIFIED_NEW_DOMAIN
+                company_profile.verification_summary = (
+                    f"High-risk new domain ({matched_intel.domain_age_days} days old). "
+                    "Scammers frequently register novel lookalike domains to impersonate companies."
+                )
+
+        # Cross-verify recruiter domain against company domain
+        if recruiter_domain and company_profile.canonical_domain:
+            webmail_domains = {"gmail.com", "yahoo.com", "hotmail.com", "outlook.com", "aol.com", "icloud.com", "protonmail.com", "proton.me"}
+            if recruiter_domain in webmail_domains and company_profile.canonical_domain not in webmail_domains:
+                company_profile.verification_status = CompanyVerificationStatus.DOMAIN_MISMATCH
+                company_profile.verification_summary = (
+                    f"Recruiter email uses public webmail (@{recruiter_domain}) instead of the official company domain ({company_profile.canonical_domain}). High risk of impersonation."
+                )
+
+        company_profile.registry_links = generate_registry_links(company_profile.name or company_name)
+
+        company_items: list[EvidenceItem] = []
+        if company_profile.verification_status == CompanyVerificationStatus.VERIFIED_ESTABLISHED:
+            company_items.append(
+                EvidenceItem(
+                    category="COMPANY_VERIFICATION",
+                    finding_type=FindingType.VERIFIED_FACT,
+                    title=f"Corporate web presence verified on {company_profile.canonical_domain}",
+                    why_it_matters="Long-standing active domain and operational mail infrastructure strongly correlate with legitimate employers.",
+                    evidence=company_profile.verification_summary,
+                    source="CompanyIntelScraper",
+                    weight=0.0,
+                )
+            )
+        elif company_profile.description and company_profile.canonical_domain:
+            company_items.append(
+                EvidenceItem(
+                    category="COMPANY_VERIFICATION",
+                    finding_type=FindingType.VERIFIED_FACT,
+                    title=f"Public corporate profile scraped for {company_profile.name or company_profile.canonical_domain}",
+                    why_it_matters="Public web presence, branding, and digital footprint verified online.",
+                    evidence=company_profile.description[:120],
+                    source="CompanyIntelScraper",
+                    weight=0.0,
+                )
+            )
+
+        all_items = [*detector_items, *infra_items, *link_items, *company_items]
 
         # Add baseline unverified note if no company registry could be queried
         if company_name:
@@ -299,6 +443,7 @@ class InvestigationService:
             created_at=datetime.now(timezone.utc),
             verdict=verdict,
             extracted_details=extracted_details,
+            company_profile=company_profile,
             domain_intelligence=domain_intel_list,
             verified_facts=verified_facts,
             suspicious_indicators=suspicious_indicators,

@@ -110,6 +110,60 @@
         <div id="fetch-notice" class="banner warn-banner hidden"></div>
       </div>
 
+      <!-- Corporate Intelligence & Verification Dossier -->
+      <div class="card company-dossier" id="company-dossier-card">
+        <div class="dossier-header">
+          <div>
+            <div class="dossier-title-row">
+              <h3 id="dossier-company-name">Company Intelligence Dossier</h3>
+              <span id="dossier-status-badge" class="badge"></span>
+            </div>
+            <p id="dossier-summary" class="dossier-summary"></p>
+          </div>
+          <div id="dossier-official-links" class="dossier-links"></div>
+        </div>
+
+        <div class="dossier-grid">
+          <div class="dossier-metric">
+            <span class="dossier-label">Official Domain</span>
+            <span class="dossier-val" id="dossier-domain">-</span>
+          </div>
+          <div class="dossier-metric">
+            <span class="dossier-label">Domain Longevity</span>
+            <span class="dossier-val" id="dossier-age">-</span>
+          </div>
+          <div class="dossier-metric">
+            <span class="dossier-label">Mail Server (MX)</span>
+            <span class="dossier-val" id="dossier-mx">-</span>
+          </div>
+          <div class="dossier-metric">
+            <span class="dossier-label">Industry / HQ</span>
+            <span class="dossier-val" id="dossier-industry">-</span>
+          </div>
+        </div>
+
+        <div id="dossier-desc-container" class="dossier-desc hidden">
+          <span class="dossier-label">Company Overview (Scraped from Web Presence)</span>
+          <p id="dossier-description"></p>
+        </div>
+
+        <div class="dossier-channels">
+          <div>
+            <span class="dossier-label">Verified Social Profiles</span>
+            <div id="dossier-socials" class="tag-row"></div>
+          </div>
+          <div>
+            <span class="dossier-label">Official Contact &amp; Careers</span>
+            <div id="dossier-contact" class="tag-row"></div>
+          </div>
+        </div>
+
+        <div class="dossier-registries">
+          <span class="dossier-label">Official Business Registry Verification Portals</span>
+          <div id="dossier-registries-list" class="registry-grid"></div>
+        </div>
+      </div>
+
       <div class="grid-two">
         <div class="card">
           <h3>Extracted Job Details</h3>

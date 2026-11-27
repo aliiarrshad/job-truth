@@ -46,6 +46,48 @@ class FindingType(StrEnum):
     MISSING_INFO = "MISSING_INFO"
 
 
+class CompanyVerificationStatus(StrEnum):
+    """Automated verification state of company profile."""
+
+    VERIFIED_ESTABLISHED = "VERIFIED_ESTABLISHED"
+    REPUTABLE_DOMAIN = "REPUTABLE_DOMAIN"
+    UNVERIFIED_NEW_DOMAIN = "UNVERIFIED_NEW_DOMAIN"
+    DOMAIN_MISMATCH = "DOMAIN_MISMATCH"
+    UNVERIFIED_NO_ONLINE_PRESENCE = "UNVERIFIED_NO_ONLINE_PRESENCE"
+    NOT_AVAILABLE = "NOT_AVAILABLE"
+
+
+class RegistrySearchLink(BaseModel):
+    """Direct search link to an official national business registrar."""
+
+    name: str
+    jurisdiction: str
+    search_url: str
+    instructions: str
+
+
+class CompanyProfile(BaseModel):
+    """Public corporate intelligence and verification dossier."""
+
+    name: str | None = None
+    website_url: str | None = None
+    canonical_domain: str | None = None
+    description: str | None = None
+    industry: str | None = None
+    headquarters: str | None = None
+    founding_year: str | None = None
+    social_profiles: list[str] = Field(default_factory=list)
+    contact_emails: list[str] = Field(default_factory=list)
+    career_page_url: str | None = None
+    is_https: bool | None = None
+    verification_status: CompanyVerificationStatus = CompanyVerificationStatus.NOT_AVAILABLE
+    verification_summary: str | None = None
+    domain_age_days: int | None = None
+    domain_registered_at: str | None = None
+    has_mx_records: bool | None = None
+    registry_links: list[RegistrySearchLink] = Field(default_factory=list)
+
+
 class InvestigationRequest(BaseModel):
     """Validated input submitted by a user or API client."""
 
@@ -167,6 +209,7 @@ class InvestigationResponse(BaseModel):
     created_at: datetime
     verdict: Verdict
     extracted_details: ExtractedJobDetails
+    company_profile: CompanyProfile | None = None
     domain_intelligence: list[DomainIntel] = Field(default_factory=list)
     verified_facts: list[EvidenceItem] = Field(default_factory=list)
     suspicious_indicators: list[EvidenceItem] = Field(default_factory=list)

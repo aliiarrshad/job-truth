@@ -60,9 +60,14 @@ def test_investigate_high_risk_posting_and_retrieve(tmp_path: Path) -> None:
     assert "EMAIL_DOMAIN_MISMATCH" in categories
 
     inv_id = data["investigation_id"]
+    assert data["company_profile"] is not None
+    assert data["company_profile"]["verification_status"] == "DOMAIN_MISMATCH"
+    assert len(data["company_profile"]["registry_links"]) == 4
+
     fetched = client.get(f"/api/v1/investigations/{inv_id}")
     assert fetched.status_code == 200
     assert fetched.json()["investigation_id"] == inv_id
+    assert fetched.json()["company_profile"]["name"] == "Global Apex Corp"
 
     listed = client.get("/api/v1/investigations")
     assert listed.status_code == 200
@@ -91,6 +96,9 @@ def test_investigate_legitimate_posting_is_low_risk(tmp_path: Path) -> None:
     data = resp.json()
     assert data["verdict"]["risk_level"] == "LOW RISK"
     assert data["verdict"]["risk_score"] == 0
+    assert data["company_profile"] is not None
+    assert data["company_profile"]["canonical_domain"] == "northstarsystems.com"
+    assert len(data["company_profile"]["registry_links"]) == 4
 
 
 def test_vercel_path_middleware_prefix_stripping(tmp_path: Path) -> None:

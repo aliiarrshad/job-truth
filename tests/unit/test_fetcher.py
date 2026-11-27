@@ -6,7 +6,13 @@ import socket
 import httpx
 import pytest
 
-from jobtruth.verifiers.fetcher import fetch_job_page, parse_job_html
+from jobtruth.schemas import CompanyVerificationStatus
+from jobtruth.verifiers.fetcher import (
+    fetch_company_profile,
+    fetch_job_page,
+    parse_company_html,
+    parse_job_html,
+)
 
 
 def test_parse_job_html_extracts_json_ld_job_posting() -> None:
@@ -111,3 +117,85 @@ def test_fetch_job_page_handles_robots_disallow_and_mock_html(
     assert res_ok.fetch_status == "FETCHED"
     assert res_ok.title == "Data Analyst"
     assert "registration fee" in (res_ok.description or "")
+
+
+def test_parse_company_html_extracts_dossier_fields() -> None:
+    """Parser should extract Organization JSON-LD, socials, careers link, and metadata."""
+    html = """
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <title>Stripe | Financial Infrastructure for the Internet</title>
+        <meta name="description" content="Online payment processing for internet businesses." />
+        <meta name="keywords" content="payments, fintech, developer platform" />
+        <script type="application/ld+json">
+        {
+          "@context": "https://schema.org",
+          "@type": "Corporation",
+          "name": "Stripe, Inc.",
+          "foundingDate": "2010-09-29",
+          "email": "info@stripe.com",
+          "address": {
+            "@type": "PostalAddress",
+            "addressLocality": "San Francisco",
+            "addressRegion": "CA",
+            "addressCountry": "US"
+          },
+          "sameAs": [
+            "https://www.linkedin.com/company/stripe",
+            "https://twitter.com/stripe"
+          ]
+        }
+        </script>
+      </head>
+      <body>
+        <header>
+          <a href="https://stripe.com/careers">Explore Careers</a>
+          <a href="https://github.com/stripe">GitHub</a>
+          <a href="mailto:support@stripe.com">Support</a>
+        </header>
+        <main>
+          <h1>Financial infrastructure for the internet</h1>
+        </main>
+      </body>
+    </html>
+    """
+    profile = parse_company_html(html, "https://stripe.com")
+    assert profile.name == "Stripe, Inc."
+    assert profile.canonical_domain == "stripe.com"
+    assert profile.founding_year == "2010"
+    assert "San Francisco" in (profile.headquarters or "")
+    assert profile.career_page_url == "https://stripe.com/careers"
+    assert "https://www.linkedin.com/company/stripe" in profile.social_profiles
+    assert "https://github.com/stripe" in profile.social_profiles
+    assert "info@stripe.com" in profile.contact_emails
+    assert "payments" in (profile.industry or "")
+    assert profile.is_https is True
+
+
+def test_fetch_company_profile_safe_network_mock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fetcher should safely mock company website fetch and parse."""
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *a, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
+    )
+
+    def mock_site(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/html"},
+            text="<html><head><title>Acme Corp</title><meta property='og:description' content='Global logistics.'/></head><body><a href='/careers'>Jobs</a></body></html>",
+        )
+
+    profile = asyncio.run(
+        fetch_company_profile(
+            "https://acme-global.com",
+            company_name="Acme Global",
+            transport=httpx.MockTransport(mock_site),
+        )
+    )
+    assert profile.name == "Acme Global"
+    assert profile.canonical_domain == "acme-global.com"
+    assert profile.description == "Global logistics."
+    assert profile.career_page_url == "https://acme-global.com/careers"
