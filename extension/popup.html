@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JobTruth Extension</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="wrap">
+    <h1>JobTruth</h1>
+    <p class="sub">Inspect the job posting open in this tab</p>
+
+    <label for="api-base">JobTruth API URL</label>
+    <input
+      type="url"
+      id="api-base"
+      value="http://127.0.0.1:8000"
+      placeholder="https://your-jobtruth.vercel.app"
+    />
+
+    <button id="scan-btn" type="button">Investigate Current Tab</button>
+    <div id="status" class="status hidden"></div>
+
+    <div id="output" class="output hidden">
+      <div class="verdict-row">
+        <span id="ext-badge" class="badge"></span>
+        <strong id="ext-score"></strong>
+      </div>
+      <p id="ext-summary" class="summary"></p>
+      <h3>Suspicious Indicators</h3>
+      <ul id="ext-indicators"></ul>
+      <h3>Recommendations</h3>
+      <ul id="ext-recs"></ul>
+    </div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "JobTruth — Job Posting Investigator",
+  "version": "0.1.0",
+  "description": "Analyze the currently open job posting tab using the JobTruth evidence engine.",
+  "permissions": ["activeTab", "scripting"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Investigate with JobTruth"
+  }
+}
