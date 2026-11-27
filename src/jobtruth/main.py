@@ -35,10 +35,14 @@ class VercelPathMiddleware:
                 scope["path"] = orig
             else:
                 path = scope.get("path", "")
-                if path.startswith("/api/index.py"):
-                    scope["path"] = path[len("/api/index.py") :] or "/"
-                elif path.startswith("/api/index"):
-                    scope["path"] = path[len("/api/index") :] or "/"
+                if path.startswith("/api/index.py/"):
+                    scope["path"] = path[len("/api/index.py") :]
+                elif path == "/api/index.py":
+                    scope["path"] = "/"
+                elif path.startswith("/api/index/"):
+                    scope["path"] = path[len("/api/index") :]
+                elif path == "/api/index":
+                    scope["path"] = "/"
         await self.app(scope, receive, send)
 
 
